@@ -19,6 +19,10 @@ const nextConfig: NextConfig = {
   ],
   eslint: { ignoreDuringBuilds: true },
   // Allow sandbox preview hosts to load dev assets (Next.js 15 dev-origin checks).
+  experimental: {
+    // Pre-bundle large barrel packages so dev routes compile much faster on first visit.
+    optimizePackageImports: ["lucide-react"],
+  },
   allowedDevOrigins: [
     "*.e2b.app",
     "*.arena.ai",

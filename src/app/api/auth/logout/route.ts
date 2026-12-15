@@ -3,9 +3,9 @@ import { clearSessionCookie } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
-export async function POST() {
+export async function POST(request: Request) {
   return handleRoute(async () => {
-    await clearSessionCookie();
+    await clearSessionCookie(request);
     return ok({ success: true });
   });
 }

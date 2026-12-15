@@ -200,7 +200,10 @@ Prisma's built-in WASM schema engine (`engine: "js"`) so `migrate deploy`, `db p
 
 ### Security notes
 - Passwords hashed with bcrypt (cost 10).
-- Sessions are signed HS256 JWTs in an HttpOnly, SameSite=Lax cookie (`Secure` in production); `/api/auth/me` re-validates
-  against the DB.
+- Sessions are signed HS256 JWTs in an HttpOnly cookie; `/api/auth/me` re-validates against the DB. Over HTTPS (including
+  the `*.e2b.app` preview domain inside an embedded frame) the cookie is `Secure; SameSite=None; Partitioned` (CHIPS) so it
+  is sent both top-level and cross-site; plain-HTTP localhost uses `SameSite=Lax`.
+- After login the form calls `/api/auth/me` to confirm the cookie stuck; if a browser blocks third-party storage in an
+  embedded preview it shows an “Open the app in its own tab” link instead of bouncing back to `/login`.
 - Every owner/tenant API route enforces the role server-side; query params are validated with Zod; uploads are restricted
   by declared type, extension whitelist and magic-byte sniffing.

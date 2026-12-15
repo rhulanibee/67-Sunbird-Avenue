@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { prisma } from "@/lib/prisma";
 import { SESSION_COOKIE } from "@/lib/constants";
+import { sessionCookieOptions, type SessionCookieOptions } from "@/lib/request";
 import type { Role, SessionUser } from "@/lib/types";
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -55,26 +56,15 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
   }
 }
 
-export async function setSessionCookie(token: string): Promise<void> {
+export async function setSessionCookie(token: string, request?: Request): Promise<void> {
   const store = await cookies();
-  store.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-  });
+  store.set(SESSION_COOKIE, token, sessionCookieOptions(request, SESSION_TTL_SECONDS));
 }
 
-export async function clearSessionCookie(): Promise<void> {
+export async function clearSessionCookie(request?: Request): Promise<void> {
   const store = await cookies();
-  store.set(SESSION_COOKIE, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 0,
-  });
+  const opts: SessionCookieOptions = sessionCookieOptions(request, 0);
+  store.set(SESSION_COOKIE, "", { ...opts, maxAge: 0, expires: new Date(0) });
 }
 
 /**

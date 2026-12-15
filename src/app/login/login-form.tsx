@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bird, Building2, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck, Sparkles, Wrench } from "lucide-react";
+import { ArrowRight, Bird, Building2, ExternalLink, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck, Sparkles, Wrench } from "lucide-react";
 import { Button, Field, Input } from "@/components/ui/primitives";
 import { apiFetch, jsonBody } from "@/lib/client-api";
 import { DEMO_CREDENTIALS } from "@/lib/constants";
+import { cn } from "@/lib/utils";
 import type { LoginResponse } from "@/lib/types";
 
 const DEMO_DETAILS: Record<string, { name: string; blurb: string; icon: typeof ShieldCheck }> = {
@@ -27,18 +28,40 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
     setError(null);
+    setBlockedUrl(null);
     setSubmitting(true);
     try {
       const result = await apiFetch<LoginResponse>("/api/auth/login", {
         method: "POST",
         body: jsonBody({ email, password }),
       });
+
+      // Confirm the browser actually stored and sends back the session cookie
+      // (third-party storage restrictions inside embedded preview frames can
+      // silently drop it, which would otherwise bounce us back to /login).
+      let sessionOk = false;
+      try {
+        const me = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+        sessionOk = me.ok;
+      } catch {
+        sessionOk = false;
+      }
+      if (!sessionOk) {
+        setBlockedUrl(window.location.origin + result.redirectTo);
+        setError(
+          "Signed in, but this browser blocked the session cookie — this usually happens inside an embedded preview frame. Open the app in its own tab to continue.",
+        );
+        setSubmitting(false);
+        return;
+      }
+
       const safeNext =
         nextPath && nextPath.startsWith(result.user.role === "OWNER" ? "/owner" : "/tenant") ? nextPath : null;
       router.replace(safeNext ?? result.redirectTo);
@@ -53,6 +76,7 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
     setEmail(demoEmail);
     setPassword(demoPassword);
     setError(null);
+    setBlockedUrl(null);
   }
 
   return (
@@ -189,10 +213,28 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
             {error ? (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl bg-rose-50 px-3.5 py-3 text-sm font-medium text-rose-700 ring-1 ring-rose-200"
+                className={cn(
+                  "flex items-start gap-2.5 rounded-xl px-3.5 py-3 text-sm font-medium ring-1",
+                  blockedUrl
+                    ? "bg-amber-50 text-amber-800 ring-amber-200"
+                    : "bg-rose-50 text-rose-700 ring-rose-200",
+                )}
               >
                 <KeyRound className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                <span>{error}</span>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <span className="block">{error}</span>
+                  {blockedUrl ? (
+                    <a
+                      href={blockedUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-[13px] font-semibold text-white shadow-sm transition hover:bg-amber-700"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                      Open the app in its own tab
+                    </a>
+                  ) : null}
+                </div>
               </div>
             ) : null}
 

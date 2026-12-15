@@ -30,7 +30,7 @@ export async function POST(request: Request) {
 
     const sessionUser = { id: user.id, email: user.email, fullName: user.fullName, role: user.role as "OWNER" | "TENANT" };
     const token = await createSessionToken(sessionUser);
-    await setSessionCookie(token);
+    await setSessionCookie(token, request);
 
     const payload: LoginResponse = { user: sessionUser, redirectTo: homeFor(sessionUser.role) };
     return ok(payload);
