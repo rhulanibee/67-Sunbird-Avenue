@@ -1,0 +1,114 @@
+// Sunbird Property Management — Prisma schema
+// SQLite for zero-config local setup. To swap to PostgreSQL:
+//   1. change `provider` below to "postgresql"
+//   2. set DATABASE_URL="postgresql://user:pass@host:5432/dbname?schema=public"
+//   3. run `npx prisma migrate dev`
+
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  fullName     String
+  email        String   @unique
+  phone        String   @default("")
+  passwordHash String
+  role         String   @default("TENANT") // OWNER | TENANT
+  createdAt    DateTime @default(now())
+
+  leases    Lease[]
+  tickets   Ticket[]
+  emailLogs EmailLog[]
+}
+
+model Unit {
+  id           String @id @default(cuid())
+  propertyName String
+  unitNumber   String
+  monthlyRent  Float
+  status       String @default("VACANT") // VACANT | OCCUPIED
+
+  leases  Lease[]
+  tickets Ticket[]
+
+  @@unique([propertyName, unitNumber])
+}
+
+model Lease {
+  id          String   @id @default(cuid())
+  tenantId    String
+  unitId      String
+  startDate   DateTime
+  endDate     DateTime
+  monthlyRent Float
+  billingDay  Int // 1–28
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  tenant       User                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  unit         Unit                @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  transactions LedgerTransaction[]
+
+  @@index([tenantId])
+  @@index([unitId])
+}
+
+model LedgerTransaction {
+  id          String   @id @default(cuid())
+  leaseId     String
+  date        DateTime
+  type        String // RENT_CHARGE | PAYMENT | LATE_FEE | ADJUSTMENT
+  description String
+  amount      Float // positive = charge, negative = payment/credit
+  reference   String
+  createdAt   DateTime @default(now())
+
+  lease Lease @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+
+  @@index([leaseId])
+  @@index([date])
+}
+
+model Ticket {
+  id            String   @id @default(cuid())
+  tenantId      String
+  unitId        String
+  type          String // REPAIR | COMPLAINT
+  category      String // PLUMBING | ELECTRICAL | APPLIANCE | STRUCTURAL | NOISE_CONDUCT | OTHER
+  priority      String // LOW | MEDIUM | HIGH | URGENT
+  title         String
+  description   String
+  attachmentUrl String?
+  status        String   @default("OPEN") // OPEN | IN_PROGRESS | RESOLVED
+  ownerResponse String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tenant User @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  unit   Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+model EmailLog {
+  id             String   @id @default(cuid())
+  tenantId       String?
+  recipientEmail String
+  subject        String
+  body           String
+  status         String // SENT | FAILED | SIMULATED
+  sentAt         DateTime @default(now())
+
+  tenant User? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([sentAt])
+}
