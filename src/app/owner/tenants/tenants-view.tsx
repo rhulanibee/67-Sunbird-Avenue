@@ -39,7 +39,7 @@ import { useToast } from "@/components/ui/toast";
 import { apiFetch, jsonBody } from "@/lib/client-api";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import { PAYMENT_METHODS, labelOf } from "@/lib/constants";
-import { formatDate, isoDateOf, tzParts } from "@/lib/time";
+import { dateOnly, formatDate, formatMonthYear, isoDateOf, tzParts } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import type { OwnerTenantsResponse, TenantBalanceDTO, UnitDTO } from "@/lib/types";
 
@@ -580,7 +580,7 @@ export function TenantsView({ initialData }: { initialData: OwnerTenantsResponse
               <CardBody className="pt-4">
                 <div className="rounded-xl bg-brand-50/70 px-4 py-3.5 ring-1 ring-brand-100">
                   <p className="text-[13px] font-semibold text-brand-900">Current billing period</p>
-                  <p className="tnum mt-0.5 font-display text-2xl font-bold tracking-tight text-brand-900">{new Date().toLocaleString("en-GB", { month: "long", year: "numeric" })}</p>
+                  <p className="tnum mt-0.5 font-display text-2xl font-bold tracking-tight text-brand-900">{currentMonthLabel()}</p>
                   <p className="mt-1 text-xs leading-relaxed text-brand-800/80">
                     Expected roll: <span className="font-semibold">{formatCurrency(data.stats.monthlyRoll)}</span> across {data.tenants.length} active lease{data.tenants.length === 1 ? "" : "s"}.
                   </p>
@@ -724,6 +724,12 @@ export function TenantsView({ initialData }: { initialData: OwnerTenantsResponse
 }
 
 /* ───────────────────────────── Small UI pieces ───────────────────────────── */
+
+/** Current billing month label in the app timezone (stable between server and client). */
+function currentMonthLabel(): string {
+  const now = tzParts();
+  return formatMonthYear(dateOnly(now.year, now.month, 1));
+}
 
 function StripStat({
   icon: Icon,
