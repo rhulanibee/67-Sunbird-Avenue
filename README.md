@@ -65,11 +65,15 @@ All dates are relative to the day you run the seed, so the demo always looks cur
 ## Feature tour
 
 ### Authentication & routing
-- Single login page `/login`; the API issues an HttpOnly, SameSite=Lax JWT cookie and returns the role-specific home
-  (`/owner/dashboard` or `/tenant/dashboard`).
+- Single login page `/login`; the API issues an HttpOnly JWT cookie, returns the same signed token in the response body,
+  and returns the role-specific home (`/owner/dashboard` or `/tenant/dashboard`).
+- The browser may reject the cookie in embedded preview iframes (third-party cookie blocking). In that case the client
+  keeps the returned token and sends it as `Authorization: Bearer <token>` on same-origin requests — including Next.js
+  client-side (RSC) navigations — and the middleware, server guards and API routes accept either cookie or bearer token.
 - `src/middleware.ts` guards every `/owner/*` and `/tenant/*` route. API routes re-verify the session against the database
   on every request (`requireUser("OWNER" | "TENANT")`), so tenants can only ever read/write their own data.
-- Cross-role visits redirect to the visitor's own portal; unauthenticated visits redirect to `/login?next=…`.
+- Cross-role visits redirect to the visitor's own portal; unauthenticated visits redirect to `/login?next=…`. If a
+  session token is held client-side after a reload, `/login` resumes the session automatically.
 
 ### Tenant Portal (`/tenant/*`)
 - **Dashboard** — hero balance card with a **Paid Up / Balance Due / Overdue** badge, four summary cards (Total Rent Owed,
@@ -171,11 +175,14 @@ src/
     ledger.ts            Balance, FIFO allocation, status, statement & template engine
     queries.ts           Server data layer (dashboards, statements, reminders)
     time.ts / format.ts  Timezone-safe dates & currency formatting
-    auth.ts / guards.ts  JWT session, cookie helpers, server guards
+    auth.ts / guards.ts  JWT session (cookie or Bearer), server guards
+    session-client.ts    Client token store + fetch interceptor for cookie-blocked browsers
+    session-header.ts    Bearer header parser (shared by middleware and server auth)
     mailer.ts            Nodemailer + EmailLog (SENT / FAILED / SIMULATED)
     uploads.ts           Image validation (MIME + magic bytes) → public/uploads
     validation.ts        Zod schemas shared by API and forms
 tests/ledger.test.ts     Unit tests for the ledger/time engine
+tests/session.test.ts    Unit tests for the Bearer header parser
 ```
 
 ### Why the libSQL adapter?
@@ -200,10 +207,13 @@ Prisma's built-in WASM schema engine (`engine: "js"`) so `migrate deploy`, `db p
 
 ### Security notes
 - Passwords hashed with bcrypt (cost 10).
-- Sessions are signed HS256 JWTs in an HttpOnly cookie; `/api/auth/me` re-validates against the DB. Over HTTPS (including
+- Sessions are signed HS256 JWTs (7-day expiry); `/api/auth/me` re-validates against the DB. Over HTTPS (including
   the `*.e2b.app` preview domain inside an embedded frame) the cookie is `Secure; SameSite=None; Partitioned` (CHIPS) so it
   is sent both top-level and cross-site; plain-HTTP localhost uses `SameSite=Lax`.
-- After login the form calls `/api/auth/me` to confirm the cookie stuck; if a browser blocks third-party storage in an
-  embedded preview it shows an “Open the app in its own tab” link instead of bouncing back to `/login`.
+- **Cookie-blocked fallback:** if the browser refuses to store the cookie (common inside cross-site preview iframes),
+  the login response's `token` is kept by the client (`src/lib/session-client.ts`, localStorage with in-memory fallback)
+  and sent as `Authorization: Bearer` on same-origin `fetch` calls; middleware and server auth accept it. Logout clears
+  both the cookie and the stored token. After login the form calls `/api/auth/me` to confirm the session works; only if
+  both cookie and bearer fail does it show an “Open the app in its own tab” link.
 - Every owner/tenant API route enforces the role server-side; query params are validated with Zod; uploads are restricted
   by declared type, extension whitelist and magic-byte sniffing.

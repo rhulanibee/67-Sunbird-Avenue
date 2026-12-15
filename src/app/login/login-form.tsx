@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bird, Building2, ExternalLink, Eye, EyeOff, KeyRound, Lock, Mail, ShieldCheck, Sparkles, Wrench } from "lucide-react";
+import { ArrowRight, Bird, Building2, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Lock, Mail, ShieldCheck, Sparkles, Wrench } from "lucide-react";
 import { Button, Field, Input } from "@/components/ui/primitives";
 import { apiFetch, jsonBody } from "@/lib/client-api";
 import { DEMO_CREDENTIALS } from "@/lib/constants";
+import { authHeaders, clearSessionToken, getSessionToken, installAuthFetchInterceptor, setSessionToken } from "@/lib/session-client";
 import { cn } from "@/lib/utils";
-import type { LoginResponse } from "@/lib/types";
+import type { LoginResponse, MeResponse, Role } from "@/lib/types";
 
 const DEMO_DETAILS: Record<string, { name: string; blurb: string; icon: typeof ShieldCheck }> = {
   "owner@example.com": {
@@ -22,6 +23,10 @@ const DEMO_DETAILS: Record<string, { name: string; blurb: string; icon: typeof S
   },
 };
 
+function homeForRole(role: Role): string {
+  return role === "OWNER" ? "/owner/dashboard" : "/tenant/dashboard";
+}
+
 export function LoginForm({ nextPath }: { nextPath?: string }) {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -30,6 +35,46 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
   const [error, setError] = useState<string | null>(null);
   const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [resuming, setResuming] = useState(false);
+
+  // If this browser blocked the session cookie (embedded preview frames often
+  // do) we keep the signed token in client storage. On a page reload we are
+  // sent back to /login by the server — resume the session from the token.
+  useEffect(() => {
+    if (!getSessionToken()) return;
+    installAuthFetchInterceptor();
+    let cancelled = false;
+    setResuming(true);
+    (async () => {
+      try {
+        const res = await fetch("/api/auth/me", {
+          headers: { Accept: "application/json", ...authHeaders() },
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (cancelled) return;
+        if (!res.ok) {
+          clearSessionToken();
+          setResuming(false);
+          return;
+        }
+        const data = (await res.json()) as MeResponse;
+        const dest =
+          nextPath && nextPath.startsWith(data.user.role === "OWNER" ? "/owner" : "/tenant")
+            ? nextPath
+            : homeForRole(data.user.role);
+        router.replace(dest);
+      } catch {
+        if (!cancelled) {
+          setResuming(false);
+          clearSessionToken();
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [nextPath, router]);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,27 +88,39 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
         body: jsonBody({ email, password }),
       });
 
-      // Confirm the browser actually stored and sends back the session cookie
-      // (third-party storage restrictions inside embedded preview frames can
-      // silently drop it, which would otherwise bounce us back to /login).
+      // Keep the signed token as a Bearer credential too — inside embedded
+      // preview frames some browsers refuse to store third-party cookies, so
+      // the cookie alone is not reliable there.
+      if (result.token) setSessionToken(result.token);
+
+      // Confirm the session actually works (cookie or bearer).
       let sessionOk = false;
+      let meUser: MeResponse["user"] | null = null;
       try {
-        const me = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
-        sessionOk = me.ok;
+        const me = await fetch("/api/auth/me", {
+          headers: { Accept: "application/json", ...authHeaders() },
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (me.ok) {
+          sessionOk = true;
+          meUser = ((await me.json()) as MeResponse).user;
+        }
       } catch {
         sessionOk = false;
       }
       if (!sessionOk) {
+        clearSessionToken();
         setBlockedUrl(window.location.origin + result.redirectTo);
         setError(
-          "Signed in, but this browser blocked the session cookie — this usually happens inside an embedded preview frame. Open the app in its own tab to continue.",
+          "Signed in, but this browser blocked storage for your session — this usually happens inside an embedded preview frame. Open the app in its own tab to continue.",
         );
         setSubmitting(false);
         return;
       }
 
-      const safeNext =
-        nextPath && nextPath.startsWith(result.user.role === "OWNER" ? "/owner" : "/tenant") ? nextPath : null;
+      const role = meUser?.role ?? result.user.role;
+      const safeNext = nextPath && nextPath.startsWith(role === "OWNER" ? "/owner" : "/tenant") ? nextPath : null;
       router.replace(safeNext ?? result.redirectTo);
       router.refresh();
     } catch (err) {
@@ -160,6 +217,13 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
             </div>
           </div>
 
+          {resuming ? (
+            <div className="flex items-center gap-3 rounded-2xl bg-white px-4 py-4 text-sm font-medium text-slate-600 shadow-card ring-1 ring-ink/6">
+              <Loader2 className="h-4 w-4 animate-spin text-brand-600" aria-hidden />
+              Restoring your session…
+            </div>
+          ) : (
+            <>
           <h2 className="font-display text-3xl font-bold tracking-tight text-ink">Welcome back</h2>
           <p className="mt-2 text-[15px] text-slate-600">
             Sign in and we&apos;ll take you to the right portal automatically.
@@ -243,6 +307,8 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
               {!submitting ? <ArrowRight className="h-4 w-4" aria-hidden /> : null}
             </Button>
           </form>
+            </>
+          )}
 
           <div className="mt-9 rounded-2xl bg-white p-4 shadow-card ring-1 ring-ink/6">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Demo accounts — click to fill</p>

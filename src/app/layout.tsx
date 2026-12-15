@@ -3,6 +3,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/plus-jakarta-sans";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/toast";
+import { SessionBootstrap } from "@/components/session-bootstrap";
 
 export const metadata: Metadata = {
   title: {
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en">
       <body className="min-h-dvh antialiased">
+        <SessionBootstrap />
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

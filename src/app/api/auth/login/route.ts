@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     const token = await createSessionToken(sessionUser);
     await setSessionCookie(token, request);
 
-    const payload: LoginResponse = { user: sessionUser, redirectTo: homeFor(sessionUser.role) };
+    const payload: LoginResponse = { user: sessionUser, redirectTo: homeFor(sessionUser.role), token };
     return ok(payload);
   });
 }

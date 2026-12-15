@@ -1,9 +1,10 @@
 import "server-only";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 import { prisma } from "@/lib/prisma";
 import { SESSION_COOKIE } from "@/lib/constants";
 import { sessionCookieOptions, type SessionCookieOptions } from "@/lib/request";
+import { extractBearerToken } from "@/lib/session-header";
 import type { Role, SessionUser } from "@/lib/types";
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -73,7 +74,14 @@ export async function clearSessionCookie(request?: Request): Promise<void> {
  */
 export async function getSessionUser(): Promise<SessionUser | null> {
   const store = await cookies();
-  const token = store.get(SESSION_COOKIE)?.value;
+  let token = store.get(SESSION_COOKIE)?.value;
+
+  // Fallback for browsers that block third-party cookies inside embedded
+  // preview frames: the client sends the same signed JWT as a Bearer token.
+  if (!token) {
+    const requestHeaders = await headers();
+    token = extractBearerToken(requestHeaders.get("authorization")) ?? undefined;
+  }
   if (!token) return null;
 
   const payload = await verifySessionToken(token);

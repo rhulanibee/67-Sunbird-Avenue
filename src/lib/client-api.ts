@@ -4,6 +4,8 @@
  * descriptive Error (with `fields` when validation errors are present).
  */
 
+import { authHeaders } from "@/lib/session-client";
+
 export type ApiError = Error & {
   status?: number;
   fields?: Record<string, string>;
@@ -29,6 +31,7 @@ export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T>
       headers: {
         Accept: "application/json",
         ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+        ...authHeaders(),
         ...(init?.headers ?? {}),
       },
     });

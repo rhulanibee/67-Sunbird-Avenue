@@ -22,6 +22,8 @@ export type SessionUser = {
 export type LoginResponse = {
   user: SessionUser;
   redirectTo: string;
+  /** Signed session JWT — used as a Bearer token when cookies are blocked (embedded preview frames). */
+  token?: string;
 };
 
 export type MeResponse = {

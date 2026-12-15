@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { jwtVerify } from "jose";
+import { extractBearerToken } from "@/lib/session-header";
 
 const SESSION_COOKIE = "sunbird_session";
 
@@ -14,7 +15,11 @@ function secretKey(): Uint8Array {
 type SessionRole = "OWNER" | "TENANT";
 
 async function readSessionRole(request: NextRequest): Promise<{ role: SessionRole; sub: string } | null> {
-  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  // Cookie first (normal tabs); fall back to the Bearer token the client sends
+  // when a browser blocks cookies inside an embedded preview frame.
+  const token =
+    request.cookies.get(SESSION_COOKIE)?.value ??
+    extractBearerToken(request.headers.get("authorization"));
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });

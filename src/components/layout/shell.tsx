@@ -18,6 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import { initials } from "@/lib/format";
 import { apiFetch } from "@/lib/client-api";
+import { clearSessionToken } from "@/lib/session-client";
 import type { SessionUser } from "@/lib/types";
 
 type NavItem = {
@@ -92,6 +93,7 @@ export function PortalShell({
     } catch {
       /* clearing the cookie client-side is best-effort; redirect anyway */
     }
+    clearSessionToken();
     router.replace("/login");
     router.refresh();
   }
