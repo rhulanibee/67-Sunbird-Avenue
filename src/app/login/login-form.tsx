@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Bird, Building2, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Lock, Mail, ShieldCheck, Sparkles, Wrench } from "lucide-react";
+import { ArrowRight, Bird, Building2, Check, Copy, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Lock, Mail, ShieldCheck, Sparkles, Wrench } from "lucide-react";
 import { Button, Field, Input } from "@/components/ui/primitives";
 import { apiFetch, jsonBody } from "@/lib/client-api";
 import { DEMO_CREDENTIALS } from "@/lib/constants";
-import { authHeaders, clearSessionToken, getSessionToken, installAuthFetchInterceptor, setSessionToken } from "@/lib/session-client";
+import { clearSessionToken, getSessionToken, installAuthFetchInterceptor, probeSession, setSessionToken } from "@/lib/session-client";
+import { SESSION_QUERY_PARAM } from "@/lib/session-header";
 import { cn } from "@/lib/utils";
 import type { LoginResponse, MeResponse, Role } from "@/lib/types";
 
@@ -36,40 +37,34 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
   const [blockedUrl, setBlockedUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [popupBlocked, setPopupBlocked] = useState(false);
+  const urlInputRef = useRef<HTMLInputElement>(null);
 
   // If this browser blocked the session cookie (embedded preview frames often
   // do) we keep the signed token in client storage. On a page reload we are
-  // sent back to /login by the server — resume the session from the token.
+  // sent back to /login by the server — resume the session from the token,
+  // re-negotiating which transport (cookie / headers / query) gets through.
   useEffect(() => {
-    if (!getSessionToken()) return;
+    const token = getSessionToken();
+    if (!token) return;
     installAuthFetchInterceptor();
     let cancelled = false;
     setResuming(true);
     (async () => {
-      try {
-        const res = await fetch("/api/auth/me", {
-          headers: { Accept: "application/json", ...authHeaders() },
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (cancelled) return;
-        if (!res.ok) {
-          clearSessionToken();
-          setResuming(false);
-          return;
-        }
-        const data = (await res.json()) as MeResponse;
-        const dest =
-          nextPath && nextPath.startsWith(data.user.role === "OWNER" ? "/owner" : "/tenant")
-            ? nextPath
-            : homeForRole(data.user.role);
-        router.replace(dest);
-      } catch {
-        if (!cancelled) {
-          setResuming(false);
-          clearSessionToken();
-        }
+      const found = await probeSession(token);
+      if (cancelled) return;
+      if (!found) {
+        clearSessionToken();
+        setResuming(false);
+        return;
       }
+      const dest =
+        nextPath && nextPath.startsWith(found.user.role === "OWNER" ? "/owner" : "/tenant")
+          ? nextPath
+          : homeForRole(found.user.role);
+      router.replace(dest);
+      router.refresh();
     })();
     return () => {
       cancelled = true;
@@ -81,6 +76,8 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
     if (submitting) return;
     setError(null);
     setBlockedUrl(null);
+    setCopied(false);
+    setPopupBlocked(false);
     setSubmitting(true);
     try {
       const result = await apiFetch<LoginResponse>("/api/auth/login", {
@@ -88,38 +85,40 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
         body: jsonBody({ email, password }),
       });
 
-      // Keep the signed token as a Bearer credential too — inside embedded
-      // preview frames some browsers refuse to store third-party cookies, so
-      // the cookie alone is not reliable there.
-      if (result.token) setSessionToken(result.token);
-
-      // Confirm the session actually works (cookie or bearer).
-      let sessionOk = false;
-      let meUser: MeResponse["user"] | null = null;
-      try {
-        const me = await fetch("/api/auth/me", {
-          headers: { Accept: "application/json", ...authHeaders() },
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-        if (me.ok) {
-          sessionOk = true;
-          meUser = ((await me.json()) as MeResponse).user;
+      // The login API returns the signed JWT alongside setting the cookie.
+      // Probe which transport this browser actually accepts (cookie in normal
+      // tabs; request headers or a query parameter when preview proxies strip
+      // cookies/headers) and remember it for every later request.
+      let signedInUser: MeResponse["user"] | null = null;
+      if (result.token) {
+        setSessionToken(result.token);
+        const found = await probeSession(result.token, result.user.id);
+        signedInUser = found?.user ?? null;
+      } else {
+        try {
+          const me = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+          if (me.ok) signedInUser = ((await me.json()) as MeResponse).user;
+        } catch {
+          signedInUser = null;
         }
-      } catch {
-        sessionOk = false;
       }
-      if (!sessionOk) {
+
+      if (!signedInUser) {
         clearSessionToken();
-        setBlockedUrl(window.location.origin + result.redirectTo);
+        // Carry the session token in the link so opening it in a normal tab
+        // lands signed in (the new tab's page picks the token up from the URL).
+        const target = result.token
+          ? `${window.location.origin}${result.redirectTo}?${SESSION_QUERY_PARAM}=${encodeURIComponent(result.token)}`
+          : window.location.origin + result.redirectTo;
+        setBlockedUrl(target);
         setError(
-          "Signed in, but this browser blocked storage for your session — this usually happens inside an embedded preview frame. Open the app in its own tab to continue.",
+          "Signed in, but this preview browser blocked every way of carrying your session. Open the app in its own tab, or copy the link below and paste it into a new browser tab.",
         );
         setSubmitting(false);
         return;
       }
 
-      const role = meUser?.role ?? result.user.role;
+      const role = signedInUser.role ?? result.user.role;
       const safeNext = nextPath && nextPath.startsWith(role === "OWNER" ? "/owner" : "/tenant") ? nextPath : null;
       router.replace(safeNext ?? result.redirectTo);
       router.refresh();
@@ -129,11 +128,50 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
     }
   }
 
+  async function copyBlockedUrl() {
+    if (!blockedUrl) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(blockedUrl);
+      ok = true;
+    } catch {
+      // Clipboard API is blocked in some iframes — fall back to selecting the
+      // visible input so the user can copy with Ctrl/Cmd+C.
+      const input = urlInputRef.current;
+      if (input) {
+        input.focus();
+        input.select();
+        try {
+          ok = document.execCommand("copy");
+        } catch {
+          ok = false;
+        }
+      }
+    }
+    setCopied(ok);
+  }
+
+  function tryOpenPopup() {
+    if (!blockedUrl) return;
+    let win: Window | null = null;
+    try {
+      // Don't pass "noopener" as a feature: browsers then return null even when
+      // the tab opened, and we couldn't tell a popup block from success.
+      win = window.open(blockedUrl, "_blank");
+      if (win) win.opener = null;
+    } catch {
+      win = null;
+    }
+    setPopupBlocked(!win);
+  }
+
   function fillDemo(demoEmail: string, demoPassword: string) {
     setEmail(demoEmail);
     setPassword(demoPassword);
     setError(null);
     setBlockedUrl(null);
+    setCopied(false);
+    setPopupBlocked(false);
   }
 
   return (
@@ -288,15 +326,39 @@ export function LoginForm({ nextPath }: { nextPath?: string }) {
                 <div className="min-w-0 flex-1 space-y-2">
                   <span className="block">{error}</span>
                   {blockedUrl ? (
-                    <a
-                      href={blockedUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-[13px] font-semibold text-white shadow-sm transition hover:bg-amber-700"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                      Open the app in its own tab
-                    </a>
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={tryOpenPopup}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-600 px-3 text-[13px] font-semibold text-white shadow-sm transition hover:bg-amber-700"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                          Open the app in its own tab
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void copyBlockedUrl()}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-3 text-[13px] font-semibold text-amber-800 ring-1 ring-amber-300 transition hover:bg-amber-100"
+                        >
+                          {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+                          {copied ? "Link copied" : "Copy link"}
+                        </button>
+                      </div>
+                      <input
+                        ref={urlInputRef}
+                        readOnly
+                        value={blockedUrl}
+                        onFocus={(e) => e.currentTarget.select()}
+                        aria-label="App link to open in a new tab"
+                        className="w-full rounded-lg border-0 bg-amber-100/70 px-2.5 py-2 font-mono text-[11.5px] text-amber-900 ring-1 ring-amber-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                      <p className="text-[11.5px] leading-relaxed text-amber-800/90">
+                        {popupBlocked
+                          ? "This preview frame doesn't allow opening new tabs. Copy the link above (or select it) and paste it into a new browser tab."
+                          : "Or select the link above and paste it into a new browser tab."}
+                      </p>
+                    </div>
                   ) : null}
                 </div>
               </div>

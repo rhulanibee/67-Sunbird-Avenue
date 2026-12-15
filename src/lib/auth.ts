@@ -4,7 +4,12 @@ import { SignJWT, jwtVerify } from "jose";
 import { prisma } from "@/lib/prisma";
 import { SESSION_COOKIE } from "@/lib/constants";
 import { sessionCookieOptions, type SessionCookieOptions } from "@/lib/request";
-import { extractBearerToken } from "@/lib/session-header";
+import {
+  SESSION_FORWARD_HEADER,
+  SESSION_QUERY_PARAM,
+  SESSION_TOKEN_HEADER,
+  collectSessionTokens,
+} from "@/lib/session-header";
 import type { Role, SessionUser } from "@/lib/types";
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -68,22 +73,8 @@ export async function clearSessionCookie(request?: Request): Promise<void> {
   store.set(SESSION_COOKIE, "", { ...opts, maxAge: 0, expires: new Date(0) });
 }
 
-/**
- * Resolve the signed-in user from the session cookie, verified against the
- * database so deleted users or role changes take effect immediately.
- */
-export async function getSessionUser(): Promise<SessionUser | null> {
-  const store = await cookies();
-  let token = store.get(SESSION_COOKIE)?.value;
-
-  // Fallback for browsers that block third-party cookies inside embedded
-  // preview frames: the client sends the same signed JWT as a Bearer token.
-  if (!token) {
-    const requestHeaders = await headers();
-    token = extractBearerToken(requestHeaders.get("authorization")) ?? undefined;
-  }
-  if (!token) return null;
-
+/** Verify one token and load the matching user (DB-checked). */
+async function userFromToken(token: string): Promise<SessionUser | null> {
   const payload = await verifySessionToken(token);
   if (!payload) return null;
 
@@ -94,12 +85,55 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!user) return null;
   if (user.role !== "OWNER" && user.role !== "TENANT") return null;
 
-  return {
-    id: user.id,
-    email: user.email,
-    fullName: user.fullName,
-    role: user.role as Role,
-  };
+  return { id: user.id, email: user.email, fullName: user.fullName, role: user.role as Role };
+}
+
+async function userFromTokens(tokens: string[]): Promise<SessionUser | null> {
+  for (const token of tokens) {
+    const user = await userFromToken(token);
+    if (user) return user;
+  }
+  return null;
+}
+
+/**
+ * Resolve the signed-in user from the session cookie or any of the fallback
+ * transports, verified against the database so deleted users or role changes
+ * take effect immediately.
+ *
+ * The token may arrive via the cookie (normal browsers), an Authorization or
+ * `x-session-token` header, the `?__st=` query parameter forwarded by the
+ * middleware, or the `x-sunbird-session` header the middleware adds. Every
+ * candidate is tried and the first one that verifies wins — a stale cookie
+ * must never shadow a valid token from another transport.
+ */
+export async function getSessionUser(): Promise<SessionUser | null> {
+  const [store, requestHeaders] = await Promise.all([cookies(), headers()]);
+
+  const candidates = collectSessionTokens({
+    cookie: store.get(SESSION_COOKIE)?.value,
+    authorization: requestHeaders.get("authorization"),
+    customHeader: requestHeaders.get(SESSION_TOKEN_HEADER),
+    forwarded: requestHeaders.get(SESSION_FORWARD_HEADER),
+  });
+
+  return userFromTokens(candidates);
+}
+
+/**
+ * Route-handler variant: also reads a `?__st=` token straight from the request
+ * URL, as a belt-and-braces fallback if middleware forwarding is unavailable.
+ */
+export async function getSessionUserFromRequest(request: Request): Promise<SessionUser | null> {
+  const user = await getSessionUser();
+  if (user) return user;
+
+  try {
+    const token = new URL(request.url).searchParams.get(SESSION_QUERY_PARAM);
+    return token ? await userFromToken(token) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function homeFor(role: Role): string {

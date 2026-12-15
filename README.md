@@ -67,13 +67,19 @@ All dates are relative to the day you run the seed, so the demo always looks cur
 ### Authentication & routing
 - Single login page `/login`; the API issues an HttpOnly JWT cookie, returns the same signed token in the response body,
   and returns the role-specific home (`/owner/dashboard` or `/tenant/dashboard`).
-- The browser may reject the cookie in embedded preview iframes (third-party cookie blocking). In that case the client
-  keeps the returned token and sends it as `Authorization: Bearer <token>` on same-origin requests — including Next.js
-  client-side (RSC) navigations — and the middleware, server guards and API routes accept either cookie or bearer token.
+- The browser may reject the cookie in embedded preview iframes (third-party cookie blocking), and preview proxies may
+  also strip `Authorization` headers. The client therefore probes three transports after login — **cookie**,
+  **request headers** (`Authorization: Bearer` + `x-session-token`), then **`?__st=` query parameter** — remembers the
+  first one the server accepts, and applies it to every same-origin `fetch` (our API calls, Next.js client-side/RSC
+  navigations and link prefetches). Middleware, server guards and API routes accept any of them, with explicit
+  credentials taking priority over a stale cookie.
 - `src/middleware.ts` guards every `/owner/*` and `/tenant/*` route. API routes re-verify the session against the database
   on every request (`requireUser("OWNER" | "TENANT")`), so tenants can only ever read/write their own data.
 - Cross-role visits redirect to the visitor's own portal; unauthenticated visits redirect to `/login?next=…`. If a
   session token is held client-side after a reload, `/login` resumes the session automatically.
+- If a locked-down frame blocks all three transports, the login form offers an “Open the app in its own tab” button, a
+  one-click **Copy link** (with a selectable URL for iframes that block both popups and the clipboard), and the link
+  itself carries `?__st=` so the new tab lands signed in; the token is stripped from the address bar on load.
 
 ### Tenant Portal (`/tenant/*`)
 - **Dashboard** — hero balance card with a **Paid Up / Balance Due / Overdue** badge, four summary cards (Total Rent Owed,
@@ -212,8 +218,11 @@ Prisma's built-in WASM schema engine (`engine: "js"`) so `migrate deploy`, `db p
   is sent both top-level and cross-site; plain-HTTP localhost uses `SameSite=Lax`.
 - **Cookie-blocked fallback:** if the browser refuses to store the cookie (common inside cross-site preview iframes),
   the login response's `token` is kept by the client (`src/lib/session-client.ts`, localStorage with in-memory fallback)
-  and sent as `Authorization: Bearer` on same-origin `fetch` calls; middleware and server auth accept it. Logout clears
-  both the cookie and the stored token. After login the form calls `/api/auth/me` to confirm the session works; only if
-  both cookie and bearer fail does it show an “Open the app in its own tab” link.
+  and carried via whichever transport works: request headers (`Authorization: Bearer` / `x-session-token`) or, when a
+  proxy strips headers too, the `?__st=` query parameter. Middleware also forwards the token to server components and
+  route handlers via `x-sunbird-session`, and every candidate is tried so a stale cookie never shadows a valid token.
+  Logout clears the cookie and the stored token. After login the form confirms `/api/auth/me` resolves the expected
+  user; only if every transport fails does it show the “open in its own tab” panel (popup button + copyable link that
+  carries the token).
 - Every owner/tenant API route enforces the role server-side; query params are validated with Zod; uploads are restricted
   by declared type, extension whitelist and magic-byte sniffing.

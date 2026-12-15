@@ -4,7 +4,8 @@
  * descriptive Error (with `fields` when validation errors are present).
  */
 
-import { authHeaders } from "@/lib/session-client";
+import { authHeaders, getSessionToken, getSessionTransport } from "@/lib/session-client";
+import { SESSION_QUERY_PARAM } from "@/lib/session-header";
 
 export type ApiError = Error & {
   status?: number;
@@ -22,10 +23,24 @@ async function parseBody(response: Response): Promise<unknown> {
   }
 }
 
+/** Append `?__st=` when the session is carried over the query transport. */
+function withSessionQuery(url: string, transport: string | null, token: string | null): string {
+  if (transport !== "query" || !token) return url;
+  try {
+    const base = typeof window !== "undefined" ? window.location.origin : "http://localhost";
+    const parsed = new URL(url, base);
+    if (!parsed.searchParams.has(SESSION_QUERY_PARAM)) parsed.searchParams.set(SESSION_QUERY_PARAM, token);
+    return typeof window !== "undefined" ? parsed.pathname + parsed.search + parsed.hash : parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 export async function apiFetch<T>(input: string, init?: RequestInit): Promise<T> {
   let response: Response;
+  const target = withSessionQuery(input, getSessionTransport(), getSessionToken());
   try {
-    response = await fetch(input, {
+    response = await fetch(target, {
       credentials: "same-origin",
       ...init,
       headers: {
